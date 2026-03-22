@@ -232,44 +232,47 @@ async function carregarCatalogoLocalJson() {
 }
 
 async function carregarCatalogoDasPastas() {
-  const rootUrl = new URL("./videos para adicionar/", window.location.href).toString();
-  let rootEntries = await listarEntradasDiretorio(rootUrl);
+  const mapaDescricoes = await carregarMapaDescricoesAvancadas();
 
-  // Suporte a pasta intermediaria de conversao, ex.: videos para adicionar/720p_mp4/...
-  const pastaConversao = rootEntries.find((e) => e.isDir && normalizar(e.name) === "720p_mp4");
-  if (pastaConversao) {
-    rootEntries = await listarEntradasDiretorio(pastaConversao.url);
-  }
+  try {
+    const rootUrl = new URL("./videos para adicionar/", window.location.href).toString();
+    let rootEntries = await listarEntradasDiretorio(rootUrl);
 
-  const disciplinas = rootEntries
-    .filter((e) => e.isDir)
-    .filter((e) => !e.name.startsWith("_"))
-    .map((e) => ({
-      nome: limparNomeDisciplina(e.name),
-      id: slug(limparNomeDisciplina(e.name)),
-      url: e.url
-    }))
-    .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+    // Suporte a pasta intermediaria de conversao, ex.: videos para adicionar/720p_mp4/...
+    const pastaConversao = rootEntries.find((e) => e.isDir && normalizar(e.name) === "720p_mp4");
+    if (pastaConversao) {
+      rootEntries = await listarEntradasDiretorio(pastaConversao.url);
+    }
 
-  const termos = [];
+    const disciplinas = rootEntries
+      .filter((e) => e.isDir)
+      .filter((e) => !e.name.startsWith("_"))
+      .map((e) => ({
+        nome: limparNomeDisciplina(e.name),
+        id: slug(limparNomeDisciplina(e.name)),
+        url: e.url
+      }))
+      .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
 
-  const adicionarTermo = (disciplinaObj, termoNome, videos) => {
-    if (!termoNome || !videos || !videos.length) return;
-    const canon = canonizarDisciplina(disciplinaObj.nome || disciplinaObj.label || disciplinaObj.id || "Outras");
-    termos.push({
-      id: `${canon.id}-${slug(termoNome)}`,
-      termo: termoNome,
-      disciplinaId: canon.id,
-      disciplinaNome: canon.label,
-      descricao: explicacaoCurta(termoNome, canon.label),
-      videos: videos
-        .map((v) => ({ fileName: v.fileName, src: normalizarSrcVideo(v.url || v.src) }))
-        .sort((a, b) => a.fileName.localeCompare(b.fileName, "pt-BR"))
-    });
-  };
+    const termos = [];
 
-  for (const disc of disciplinas) {
-    const entries = await listarEntradasDiretorio(disc.url);
+    const adicionarTermo = (disciplinaObj, termoNome, videos) => {
+      if (!termoNome || !videos || !videos.length) return;
+      const canon = canonizarDisciplina(disciplinaObj.nome || disciplinaObj.label || disciplinaObj.id || "Outras");
+      termos.push({
+        id: `${canon.id}-${slug(termoNome)}`,
+        termo: termoNome,
+        disciplinaId: canon.id,
+        disciplinaNome: canon.label,
+        descricao: explicacaoCurta(termoNome, canon.label),
+        videos: videos
+          .map((v) => ({ fileName: v.fileName, src: normalizarSrcVideo(v.url || v.src) }))
+          .sort((a, b) => a.fileName.localeCompare(b.fileName, "pt-BR"))
+      });
+    };
+
+    for (const disc of disciplinas) {
+      const entries = await listarEntradasDiretorio(disc.url);
 
     // Estrutura de zip: <zip>/<disciplina>/<arquivos-de-termos>
     if (entries.length === 1 && entries[0].isDir) {
@@ -306,98 +309,101 @@ async function carregarCatalogoDasPastas() {
       const termoNome = extrairNomeArquivo(v.path).replace(/\.[^.]+$/, "");
       adicionarTermo(disc, termoNome, [{ fileName: extrairNomeArquivo(v.path), url: v.path }]);
     });
-  }
-
-  // Fallback para estrutura de zip extraido: _extraido/<zip>/<disciplina>/<videos|subpastas>
-  if (!disciplinas.length) {
-    const extraidoUrl = new URL("./videos para adicionar/_extraido/", window.location.href).toString();
-    let zipPastas = [];
-    try {
-      zipPastas = (await listarEntradasDiretorio(extraidoUrl)).filter((e) => e.isDir);
-    } catch {
-      zipPastas = [];
     }
 
-    const agrupado = new Map();
-
-    for (const zipPasta of zipPastas) {
-      let disciplinaPastas = [];
+    // Fallback para estrutura de zip extraido: _extraido/<zip>/<disciplina>/<videos|subpastas>
+    if (!disciplinas.length) {
+      const extraidoUrl = new URL("./videos para adicionar/_extraido/", window.location.href).toString();
+      let zipPastas = [];
       try {
-        disciplinaPastas = (await listarEntradasDiretorio(zipPasta.url)).filter((e) => e.isDir);
+        zipPastas = (await listarEntradasDiretorio(extraidoUrl)).filter((e) => e.isDir);
       } catch {
-        disciplinaPastas = [];
+        zipPastas = [];
       }
 
-      for (const discPasta of disciplinaPastas) {
-        const canon = canonizarDisciplina(discPasta.name);
-        const videosDisciplina = await coletarVideosRecursivo(discPasta.url);
+      const agrupado = new Map();
 
-        videosDisciplina.forEach((v) => {
-          let termo = v.fileName.replace(/\.[^.]+$/, "");
+      for (const zipPasta of zipPastas) {
+        let disciplinaPastas = [];
+        try {
+          disciplinaPastas = (await listarEntradasDiretorio(zipPasta.url)).filter((e) => e.isDir);
+        } catch {
+          disciplinaPastas = [];
+        }
 
-          // Se o arquivo se chama "video.*", usa o nome da pasta pai como termo.
-          if (normalizar(termo) === "video") {
-            const pathDecoded = decodeURI(v.url);
-            const partes = pathDecoded.split("/").filter(Boolean);
-            if (partes.length >= 2) termo = partes[partes.length - 2];
-          }
+        for (const discPasta of disciplinaPastas) {
+          const canon = canonizarDisciplina(discPasta.name);
+          const videosDisciplina = await coletarVideosRecursivo(discPasta.url);
 
-          const key = `${canon.id}|${slug(termo)}`;
-          if (!agrupado.has(key)) {
-            agrupado.set(key, {
-              disciplinaId: canon.id,
-              disciplinaNome: canon.label,
-              termo,
-              videos: []
-            });
-          }
-          agrupado.get(key).videos.push({ fileName: v.fileName, url: v.url });
-        });
+          videosDisciplina.forEach((v) => {
+            let termo = v.fileName.replace(/\.[^.]+$/, "");
+
+            // Se o arquivo se chama "video.*", usa o nome da pasta pai como termo.
+            if (normalizar(termo) === "video") {
+              const pathDecoded = decodeURI(v.url);
+              const partes = pathDecoded.split("/").filter(Boolean);
+              if (partes.length >= 2) termo = partes[partes.length - 2];
+            }
+
+            const key = `${canon.id}|${slug(termo)}`;
+            if (!agrupado.has(key)) {
+              agrupado.set(key, {
+                disciplinaId: canon.id,
+                disciplinaNome: canon.label,
+                termo,
+                videos: []
+              });
+            }
+            agrupado.get(key).videos.push({ fileName: v.fileName, url: v.url });
+          });
+        }
       }
+
+      [...agrupado.values()].forEach((g) => {
+        adicionarTermo(
+          { id: g.disciplinaId, nome: g.disciplinaNome },
+          g.termo,
+          g.videos
+        );
+      });
     }
 
-    [...agrupado.values()].forEach((g) => {
-      adicionarTermo(
-        { id: g.disciplinaId, nome: g.disciplinaNome },
-        g.termo,
-        g.videos
-      );
+    // ordenacao alfabetica por disciplina e termo
+    termos.sort((a, b) => {
+      const d = a.disciplinaNome.localeCompare(b.disciplinaNome, "pt-BR");
+      if (d !== 0) return d;
+      return a.termo.localeCompare(b.termo, "pt-BR");
     });
+
+    // sem duplicacao de termo por disciplina
+    const seen = new Set();
+    termosCache = termos.filter((t) => {
+      const key = `${normalizar(t.disciplinaId)}|${normalizar(t.termo)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    // Enriquecer descricoes com base no advanced_catalog.json, sem alterar origem dos videos
+    termosCache = termosCache.map((t) => {
+      const chave = `${normalizar(t.disciplinaId)}|${normalizar(t.termo)}`;
+      const baseDescricao = mapaDescricoes.get(chave) || "";
+      return {
+        ...t,
+        descricao: explicacaoElaborada(t.termo, t.disciplinaNome, baseDescricao)
+      };
+    });
+
+    // Ordenar novamente após mesclar
+    termosCache.sort((a, b) => {
+      const d = a.disciplinaNome.localeCompare(b.disciplinaNome, "pt-BR");
+      if (d !== 0) return d;
+      return a.termo.localeCompare(b.termo, "pt-BR");
+    });
+  } catch (e) {
+    console.warn("Leitura de pastas indisponivel neste host; usando fallback de catalogo.", e);
+    termosCache = [];
   }
-
-  // ordenacao alfabetica por disciplina e termo
-  termos.sort((a, b) => {
-    const d = a.disciplinaNome.localeCompare(b.disciplinaNome, "pt-BR");
-    if (d !== 0) return d;
-    return a.termo.localeCompare(b.termo, "pt-BR");
-  });
-
-  // sem duplicacao de termo por disciplina
-  const seen = new Set();
-  termosCache = termos.filter((t) => {
-    const key = `${normalizar(t.disciplinaId)}|${normalizar(t.termo)}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-
-  // Enriquecer descricoes com base no advanced_catalog.json, sem alterar origem dos videos
-  const mapaDescricoes = await carregarMapaDescricoesAvancadas();
-  termosCache = termosCache.map((t) => {
-    const chave = `${normalizar(t.disciplinaId)}|${normalizar(t.termo)}`;
-    const baseDescricao = mapaDescricoes.get(chave) || "";
-    return {
-      ...t,
-      descricao: explicacaoElaborada(t.termo, t.disciplinaNome, baseDescricao)
-    };
-  });
-
-  // Ordenar novamente após mesclar
-  termosCache.sort((a, b) => {
-    const d = a.disciplinaNome.localeCompare(b.disciplinaNome, "pt-BR");
-    if (d !== 0) return d;
-    return a.termo.localeCompare(b.termo, "pt-BR");
-  });
 
   // Fallback final: usa local_catalog.json apenas se a leitura por pastas nao trouxe termos.
   if (!termosCache.length) {
@@ -543,7 +549,14 @@ function renderTermos(termos, containerId) {
 function irParaStart() { mostrarTela("screen-start"); }
 
 async function irParaMenu() {
-  await carregarCatalogoDasPastas();
+  try {
+    await carregarCatalogoDasPastas();
+  } catch (e) {
+    console.error(e);
+    mostrarToast("Falha ao carregar catalogo. Tentando modo de compatibilidade.");
+    termosCache = await carregarCatalogoLocalJson();
+  }
+
   renderGridDisciplinas();
   const totalTermos = termosCache.length;
   const totalVideos = termosCache.reduce((acc, t) => acc + (t.videos?.length || 0), 0);
